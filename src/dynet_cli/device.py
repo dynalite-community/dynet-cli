@@ -365,6 +365,9 @@ async def read_memory(  # noqa: PLR0913
 
     Each chunk is asked for up to ``1 + retries`` times before giving up, and
     `progress` is called with the number of bytes read so far after each.
+    Some devices answer with fewer bytes than asked for (load controllers,
+    device code 0x60, send at most 64): the bytes they send are kept, the read
+    goes on after them, and later chunks ask for no more than that.
 
     A device refuses a read that starts past the end of its memory, which
     raises `MemoryReadError`. With `stop_at_end`, a refusal instead ends the
@@ -374,10 +377,11 @@ async def read_memory(  # noqa: PLR0913
     refusal of the first chunk still raises, as there is nothing to return.
     """
     data = bytearray()
+    most = MAX_MEMORY_CHUNK
     last = 0
     while len(data) < length:
         start = address + len(data)
-        size = min(MAX_MEMORY_CHUNK, length - len(data))
+        size = min(most, length - len(data))
         try:
             chunk = await _read_chunk(
                 client, device, source, start, size, selector, timeout, retries
@@ -392,6 +396,8 @@ async def read_memory(  # noqa: PLR0913
             return bytes(data)
         data += chunk
         last = len(chunk)
+        if last < size:
+            most = last
         if progress is not None:
             progress(len(data))
     return bytes(data)
@@ -448,7 +454,7 @@ async def _read_chunk(  # noqa: PLR0913, PLR0917
                 continue
             msg = f"no answer for {size} byte(s) at 0x{start:04x}"
             raise NoReplyError(msg) from err
-        if len(reply.data) != size:
+        if not 0 < len(reply.data) <= size:
             msg = f"asked for {size} byte(s) at 0x{start:04x}, got {len(reply.data)}"
             raise DynetError(msg)
         return reply.data

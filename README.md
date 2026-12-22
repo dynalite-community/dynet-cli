@@ -176,7 +176,9 @@ and `dump` name the product for them:
 
 For other device types it reads 32 KiB and says so; pass `--end 0x10000` to
 read all a request can address. Each request gets 111 bytes,
-the most one reply holds, and a chunk that gets no answer is asked again
+the most one reply holds. Some devices answer with fewer (0x60 load
+controllers send 64); their bytes are kept and later requests ask for that
+many. A chunk that gets no answer is asked again
 (`--retries`, default 3). A 9600-baud bus carries about one such reply every
 0.2 s, so 32 KiB takes about a minute; progress goes to stderr. Without `-o`
 it prints a hex dump in which runs of blank (0xff) lines are one line. Either
