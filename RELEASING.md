@@ -104,7 +104,8 @@ release is *published*. In order, it:
 1. fails unless the tag is exactly `v` plus the version in `pyproject.toml`;
 2. installs from the lockfile (`uv sync --locked`) and runs the tests;
 3. builds the sdist and wheel, and checks them with `twine check --strict`;
-4. publishes to PyPI with trusted publishing (`uv publish --trusted-publishing always`);
+4. publishes to PyPI with trusted publishing and an attestation of which
+   workflow built the files (`pypa/gh-action-pypi-publish`);
 5. builds `dynet.pyz` with `scripts/build-pyz`, which installs the versions
    pinned in `uv.lock` (so a just-released aiodynet works even before the
    package index lists it);
