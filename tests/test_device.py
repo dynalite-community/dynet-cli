@@ -9,6 +9,7 @@ from typing import TypedDict
 
 import pytest
 from aiodynet import (
+    MAX_MEMORY_CHUNK,
     DeviceIdentify,
     DeviceStatusReport,
     Dynet2BuildNumberReply,
@@ -120,8 +121,10 @@ def kitchen_frame_replies(frame: Dynet2Frame) -> Iterable[Message | Dynet2Messag
             return [PhysicalStateReport(**KITCHEN, state_type=1, value=15)]
         case Dynet2ReadMemory(box=29, address=address, length=length):
             data = MEMORY[address : address + length]
-            if address >= 0x300:  # a stretch that answers short
-                data = data[:-1]
+            if 0x200 <= address < 0x300:  # a stretch that answers with too much
+                data = MEMORY[address : address + length + 1]
+            elif address >= 0x300:  # a stretch that answers with no data
+                data = b""
             return [Dynet2MemoryData(**KITCHEN, **TO_SB, address=address, data=data)]
     return []
 
@@ -351,9 +354,19 @@ async def test_memory_json_and_selector(gateway: FakeGateway) -> None:
     assert json.loads(out) == {"address": 0x1A, "data": MEMORY[0x1A:0x1F].hex()}
 
 
-async def test_memory_short_answer(gateway: FakeGateway) -> None:
-    code, _ = await dynet(gateway, "memory", "0xb3:29", "0x300", "4")
+@pytest.mark.parametrize(
+    ("address", "error"),
+    [
+        ("0x200", "asked for 4 byte(s) at 0x0200, got 5"),
+        ("0x300", "asked for 4 byte(s) at 0x0300, got 0"),
+    ],
+)
+async def test_memory_answer_too_long_or_empty(
+    gateway: FakeGateway, address: str, error: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, _ = await dynet(gateway, "memory", "0xb3:29", address, "4")
     assert code == EXIT_ERROR
+    assert error in capsys.readouterr().err
 
 
 async def test_memory_no_answer(gateway: FakeGateway) -> None:
@@ -673,8 +686,10 @@ class ShortMemory:
     runs past it with 0xFF.
     """
 
-    def __init__(self, end: int) -> None:
+    def __init__(self, end: int, most: int = MAX_MEMORY_CHUNK) -> None:
         self.end = end
+        self.most = most
+        """The most bytes one answer holds, however many are asked for."""
         self.memory = bytes(i % 0xFE for i in range(end))
 
     def __call__(self, frame: Dynet2Frame) -> Iterable[Message | Dynet2Message]:
@@ -691,6 +706,7 @@ class ShortMemory:
                         )
                     ]
                 data = self.memory[address : address + n].ljust(n, b"\xff")
+                data = data[: self.most]
                 return [
                     Dynet2MemoryData(
                         device_code=code, box=box, **TO_SB, address=address, data=data
@@ -711,6 +727,29 @@ async def test_dump_stops_at_the_end_of_memory(end: int, tmp_path: Path) -> None
     assert target.read_bytes() == device.memory
     assert out.startswith(f"-- read {end} bytes from device 0x99 box 1 in ")
     assert out.endswith(f"; memory ends at 0x{end:04x}\n")
+
+
+async def test_dump_of_a_device_that_answers_64_bytes(tmp_path: Path) -> None:
+    # Load controllers (0x60) answer a 111-byte read with the first 64 bytes.
+    target = tmp_path / "controller.bin"
+    device = ShortMemory(0x8000, most=64)
+    async with FakeGateway(frame_replies=device) as gateway:
+        code, out = await dynet(
+            gateway, "dump", "0x60:1", "--end", "0x100", "-o", str(target)
+        )
+    assert code == EXIT_OK
+    assert target.read_bytes() == device.memory[:0x100]
+    assert out.startswith("-- read 256 bytes from device 0x60 box 1 in ")
+    # After the first short answer, it asks for no more than the device sends.
+    assert reads(gateway) == [(0, 111), (0x40, 64), (0x80, 64), (0xC0, 64)]
+
+
+async def test_dump_with_64_byte_answers_stops_at_the_end() -> None:
+    device = ShortMemory(0x150, most=64)
+    async with FakeGateway(frame_replies=device) as gateway:
+        code, out = await dynet(gateway, "dump", "0x99:1", "--end", "0x400")
+    assert code == EXIT_OK
+    assert out.endswith("; memory ends at 0x0150\n")
 
 
 async def test_dump_that_starts_past_the_end() -> None:

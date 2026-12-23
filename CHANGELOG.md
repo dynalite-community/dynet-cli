@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `dump` and `memory` read devices that answer a memory read with fewer
+  bytes than asked for, such as 0x60 load controllers, which send 64 at a
+  time. They stopped with "asked for 111 byte(s) at 0x0000, got 64"; now
+  they keep the bytes, go on from there and ask for 64 at a time.
+
 ## 0.2.6 (2026-12-05)
 
 Requires aiodynet 0.7.0.
